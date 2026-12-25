@@ -22,7 +22,8 @@ function keyPair(alg: Alg) {
     case 'ES256':
       return generateKeyPairSync('ec', { namedCurve: 'P-256' });
     case 'ML-DSA-65':
-      return generateKeyPairSync('ml-dsa-65');
+      // The Node 22 types do not list ML-DSA yet.
+      return generateKeyPairSync('ml-dsa-65' as 'ed25519');
     default:
       return generateKeyPairSync('ed25519');
   }
@@ -41,11 +42,7 @@ function signToken(alg: Alg, key: KeyObject, secret: string, claims: object) {
       dsaEncoding: 'ieee-p1363',
     });
   } else {
-    signature = sign(
-      alg === 'RS256' ? 'sha256' : null,
-      Buffer.from(data),
-      key,
-    );
+    signature = sign(alg === 'RS256' ? 'sha256' : null, Buffer.from(data), key);
   }
   return `${data}.${signature.toString('base64url')}`;
 }
@@ -86,9 +83,7 @@ beforeAll(async () => {
     if (req.url === '/token') {
       authorization = req.headers.authorization;
       const now = Math.floor(Date.now() / 1000);
-      const key = options.forged
-        ? keyPair(options.alg).privateKey
-        : privateKey;
+      const key = options.forged ? keyPair(options.alg).privateKey : privateKey;
       return json({
         access_token: 'access',
         token_type: 'Bearer',
@@ -179,9 +174,7 @@ it.each(['RS256', 'ES256', 'EdDSA', 'ML-DSA-65', 'HS256'] as const)(
 );
 
 it('accepts an issuer that differs from the configured URL', async () => {
-  expect(await signIn({ issuer: 'https://issuer.example/' })).toEqual(
-    signedIn,
-  );
+  expect(await signIn({ issuer: 'https://issuer.example/' })).toEqual(signedIn);
 });
 
 it('accepts user info without "sub" from an OAuth 2.0 provider', async () => {
