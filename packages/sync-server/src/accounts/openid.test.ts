@@ -25,27 +25,42 @@ const provider = vi.hoisted(() => ({
 
 vi.mock('openid-client', async importOriginal => {
   const actual = await importOriginal<typeof OpenIdClient>();
-  class Client {
-    redirect_uris = ['https://actual.example/openid/callback'];
-    metadata: Record<string, unknown>;
-    constructor(options: Record<string, unknown>) {
-      this.metadata = options;
-      provider.clientCreated(options);
+  const serverMetadata = () => ({
+    issuer: 'https://identity.example',
+    authorization_endpoint: 'https://identity.example/authorize',
+    userinfo_endpoint: 'https://identity.example/userinfo',
+    ...provider.metadata,
+  });
+  class Configuration {
+    timeout = 0;
+    constructor(
+      _server: unknown,
+      _clientId: string,
+      metadata: Record<string, unknown>,
+    ) {
+      provider.clientCreated(metadata);
     }
-    callback = provider.callback;
-    userinfo = provider.userinfo;
-    authorizationUrl(params: Record<string, string>) {
-      return `https://identity.example/authorize?${new URLSearchParams(params).toString()}`;
-    }
+    serverMetadata = serverMetadata;
   }
   return {
     ...actual,
-    Issuer: {
-      discover: async () => {
-        await provider.discover();
-        return { Client, metadata: provider.metadata };
-      },
+    Configuration,
+    discovery: async () => {
+      await provider.discover();
+      return { serverMetadata };
     },
+    allowInsecureRequests: vi.fn(),
+    enableNonRepudiationChecks: vi.fn(),
+    buildAuthorizationUrl: (
+      _client: unknown,
+      params: Record<string, string>,
+    ) =>
+      new URL(
+        `https://identity.example/authorize?${new URLSearchParams(params).toString()}`,
+      ),
+    authorizationCodeGrant: provider.callback,
+    fetchProtectedResource: async () =>
+      new Response(JSON.stringify(await provider.userinfo())),
   };
 });
 
@@ -313,10 +328,11 @@ it.each([
   ['the provider lists none and ES256', ['none', 'ES256'], 'ES256'],
   [
     'the provider lists an unverifiable one first',
-    ['ML-DSA-65', 'ES256'],
+    ['ES256K', 'ES256'],
     'ES256',
   ],
-  ['the provider lists only unverifiable ones', ['ML-DSA-65'], 'RS256'],
+  ['the provider lists only unverifiable ones', ['ES256K'], 'RS256'],
+  ['the provider lists only ML-DSA', ['ML-DSA-65'], 'ML-DSA-65'],
   ['the provider lists empty entries first', [null, '', 'ES256'], 'ES256'],
 ])(
   'signs ID tokens with the right algorithm when %s',

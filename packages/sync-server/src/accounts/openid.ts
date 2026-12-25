@@ -1,6 +1,8 @@
 // @ts-strict-ignore
 import createDebug from 'debug';
-import { custom, generators, Issuer } from 'openid-client';
+import jws from 'jws';
+import type { Algorithm } from 'jws';
+import * as openid from 'openid-client';
 import { v4 as uuidv4 } from 'uuid';
 
 import { clearExpiredSessions, getAccountDb } from '#account-db';
@@ -24,11 +26,7 @@ export type ConfigParameter = {
 
 const debugSensitive = createDebug('actual-sensitive:openid');
 
-// Set here and not when OpenID is enabled, so that it also holds after a
-// restart: the library's own default is too short for a slow provider.
-custom.setHttpOptionsDefaults({
-  timeout: 20 * 1000, // 20 seconds
-});
+const PROVIDER_TIMEOUT_SECONDS = 20;
 
 export async function bootstrapOpenId(configParameter: ConfigParameter) {
   if (!('issuer' in configParameter) && !('discoveryURL' in configParameter)) {
@@ -89,10 +87,13 @@ const ID_TOKEN_SIGNING_ALGS = [
   'PS384',
   'PS512',
   'ES256',
-  'ES256K',
   'ES384',
   'ES512',
   'EdDSA',
+  'Ed25519',
+  'ML-DSA-44',
+  'ML-DSA-65',
+  'ML-DSA-87',
   'HS256',
   'HS384',
   'HS512',
@@ -102,8 +103,10 @@ const ID_TOKEN_SIGNING_ALGS = [
 // that signs ID tokens with another algorithm (ES256, EdDSA, ...) is rejected.
 // Keep RS256 whenever the provider offers it, so existing setups do not change,
 // and otherwise use the first advertised algorithm that can be verified.
-export function pickIdTokenSignedResponseAlg(issuer: Issuer): string {
-  const supported = issuer.metadata.id_token_signing_alg_values_supported;
+export function pickIdTokenSignedResponseAlg(
+  issuer: openid.ServerMetadata,
+): string {
+  const supported = issuer.id_token_signing_alg_values_supported;
   if (!Array.isArray(supported)) {
     return 'RS256';
   }
@@ -114,19 +117,48 @@ export function pickIdTokenSignedResponseAlg(issuer: Issuer): string {
   return signed[0];
 }
 
+// Fetching the document itself, instead of handing the library an issuer to
+// resolve, keeps accepting providers whose issuer differs from the configured
+// URL, such as by a trailing slash.
+function discoveryUrl(issuer: string) {
+  const url = new URL(issuer);
+  if (!url.pathname.includes('/.well-known/')) {
+    url.pathname = `${url.pathname.replace(/\/$/, '')}/.well-known/openid-configuration`;
+  }
+  return url;
+}
+
+async function discoverProvider(issuer: string, clientId: string) {
+  const discovered = await openid.discovery(
+    discoveryUrl(issuer),
+    clientId,
+    undefined,
+    undefined,
+    {
+      execute: [openid.allowInsecureRequests],
+      timeout: PROVIDER_TIMEOUT_SECONDS,
+    },
+  );
+  return discovered.serverMetadata();
+}
+
 async function setupOpenIdClient(configParameter) {
-  const issuer =
+  const metadata =
     typeof configParameter.issuer === 'string'
-      ? await Issuer.discover(configParameter.issuer).catch(error => {
+      ? await discoverProvider(
+          configParameter.issuer,
+          // Discovery does not send it; createClient() rejects a missing one.
+          configParameter.client_id || 'unset',
+        ).catch(error => {
           debugSensitive('OpenID discovery failed: %O', error);
           throw new Error(PROVIDER_UNREACHABLE);
         })
-      : new Issuer({
+      : {
           issuer: configParameter.issuer.name,
           authorization_endpoint: configParameter.issuer.authorization_endpoint,
           token_endpoint: configParameter.issuer.token_endpoint,
           userinfo_endpoint: configParameter.issuer.userinfo_endpoint,
-        });
+        };
 
   // A configured value wins over the saved one, as for the server hostname,
   // so it applies to settings saved from the UI without them being re-entered.
@@ -141,20 +173,106 @@ async function setupOpenIdClient(configParameter) {
     );
     throw new Error('openid-unsupported-id-token-alg');
   }
+  const alg = pinnedAlg || pickIdTokenSignedResponseAlg(metadata);
 
-  const client = new issuer.Client({
-    client_id: configParameter.client_id,
-    client_secret: configParameter.client_secret,
-    redirect_uri: new URL(
-      '/openid/callback',
-      resolveServerHostname(configParameter.server_hostname),
-    ).toString(),
-    validate_id_token: true,
-    id_token_signed_response_alg:
-      pinnedAlg || pickIdTokenSignedResponseAlg(issuer),
+  const redirectUri = new URL(
+    '/openid/callback',
+    resolveServerHostname(configParameter.server_hostname),
+  ).toString();
+
+  const createClient = () => {
+    const client = new openid.Configuration(
+      metadata,
+      configParameter.client_id,
+      {
+        client_secret: configParameter.client_secret,
+        id_token_signed_response_alg: alg,
+      },
+      // The library's default is client_secret_post.
+      openid.ClientSecretBasic(configParameter.client_secret),
+    );
+    // Self-hosted providers are often reached over plain HTTP.
+    openid.allowInsecureRequests(client);
+    client.timeout = PROVIDER_TIMEOUT_SECONDS;
+    return client;
+  };
+
+  // Built once now so that unusable settings fail here.
+  createClient();
+
+  return {
+    alg,
+    redirectUri,
+    createClient,
+    clientSecret: configParameter.client_secret,
+  };
+}
+
+// Exchanges the code for tokens and checks the ID token's signature, which the
+// library leaves to TLS unless asked.
+async function authorizationCodeLogin(
+  { alg, redirectUri, createClient, clientSecret },
+  body,
+  codeVerifier: string,
+) {
+  const client = createClient();
+  // The library has no HMAC verification, so those are checked below.
+  const isHmac = alg.startsWith('HS');
+  if (!isHmac) {
+    openid.enableNonRepudiationChecks(client);
+  }
+
+  const callbackUrl = new URL(redirectUri);
+  callbackUrl.searchParams.set('code', body.code);
+  callbackUrl.searchParams.set('state', body.state);
+  if (typeof body.iss === 'string') {
+    callbackUrl.searchParams.set('iss', body.iss);
+  }
+
+  const tokens = await openid.authorizationCodeGrant(client, callbackUrl, {
+    pkceCodeVerifier: codeVerifier,
+    expectedState: body.state,
+    idTokenExpected: true,
   });
 
-  return client;
+  if (isHmac && !jws.verify(tokens.id_token, alg as Algorithm, clientSecret)) {
+    throw new Error('ID token signature verification failed');
+  }
+
+  return { client, tokens };
+}
+
+async function oauth2Login(
+  { redirectUri, createClient },
+  body,
+  codeVerifier: string,
+) {
+  const client = createClient();
+  const tokens = await openid.genericGrantRequest(
+    client,
+    'authorization_code',
+    {
+      code: body.code,
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier,
+    },
+  );
+  return { client, tokens };
+}
+
+// Not openid.fetchUserInfo, which rejects a response without "sub". Plain
+// OAuth 2.0 providers often identify the user by "id" or "login" instead.
+async function fetchUserInfo(client: openid.Configuration, accessToken: string) {
+  const response = await openid.fetchProtectedResource(
+    client,
+    accessToken,
+    new URL(client.serverMetadata().userinfo_endpoint),
+    'GET',
+  );
+  if (!response.ok) {
+    throw new Error(`userinfo request failed with status ${response.status}`);
+  }
+  return response.json();
 }
 
 // The first OpenID login creates the server owner, so on a server that has a
@@ -229,9 +347,9 @@ export async function loginWithOpenIdSetup(
     return { error };
   }
 
-  const state = generators.state();
-  const code_verifier = generators.codeVerifier();
-  const code_challenge = generators.codeChallenge(code_verifier);
+  const state = openid.randomState();
+  const code_verifier = openid.randomPKCECodeVerifier();
+  const code_challenge = await openid.calculatePKCECodeChallenge(code_verifier);
 
   const now_time = Date.now();
   const expiry_time = now_time + 300 * 1000;
@@ -245,13 +363,13 @@ export async function loginWithOpenIdSetup(
     [state, code_verifier, returnUrl, expiry_time],
   );
 
-  const url = client.authorizationUrl({
-    response_type: 'code',
+  const url = openid.buildAuthorizationUrl(client.createClient(), {
+    redirect_uri: client.redirectUri,
     scope: 'openid email profile',
     state,
     code_challenge,
     code_challenge_method: 'S256',
-  });
+  }).href;
 
   return { url };
 }
@@ -319,23 +437,16 @@ async function finalizeOpenIdLogin(body) {
   const { code_verifier, return_url } = pendingRequest;
 
   try {
-    let tokenSet = null;
-
-    if (!settings.authMethod || settings.authMethod === 'openid') {
-      const params = { code: body.code, state: body.state, iss: body.iss };
-      tokenSet = await client.callback(client.redirect_uris[0], params, {
-        code_verifier,
-        state: body.state,
-      });
-    } else {
-      tokenSet = await client.grant({
-        grant_type: 'authorization_code',
-        code: body.code,
-        redirect_uri: client.redirect_uris[0],
-        code_verifier,
-      });
-    }
-    const userInfo = await client.userinfo(tokenSet.access_token);
+    const login =
+      !settings.authMethod || settings.authMethod === 'openid'
+        ? authorizationCodeLogin
+        : oauth2Login;
+    const { client: openIdClient, tokens } = await login(
+      client,
+      body,
+      code_verifier,
+    );
+    const userInfo = await fetchUserInfo(openIdClient, tokens.access_token);
     const identity =
       userInfo.preferred_username ??
       userInfo.login ??
@@ -419,7 +530,10 @@ async function finalizeOpenIdLogin(body) {
 
     let expiration;
     if (config.get('token_expiration') === 'openid-provider') {
-      expiration = tokenSet.expires_at ?? TOKEN_EXPIRATION_NEVER;
+      expiration =
+        tokens.expires_in === undefined
+          ? TOKEN_EXPIRATION_NEVER
+          : Math.floor(Date.now() / 1000) + tokens.expires_in;
     } else if (config.get('token_expiration') === 'never') {
       expiration = TOKEN_EXPIRATION_NEVER;
     } else if (typeof config.get('token_expiration') === 'number') {
@@ -441,7 +555,7 @@ async function finalizeOpenIdLogin(body) {
     // A provider signing with another algorithm fails here, and the details
     // are in the sensitive namespace only.
     console.error(
-      `OpenID grant failed (expected ID token algorithm: ${client.metadata.id_token_signed_response_alg})`,
+      `OpenID grant failed (expected ID token algorithm: ${client.alg})`,
     );
     debugSensitive('OpenID grant failed: %O', error);
     return { error: 'openid-grant-failed' };
