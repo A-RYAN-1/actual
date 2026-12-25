@@ -51,10 +51,7 @@ vi.mock('openid-client', async importOriginal => {
     },
     allowInsecureRequests: vi.fn(),
     enableNonRepudiationChecks: vi.fn(),
-    buildAuthorizationUrl: (
-      _client: unknown,
-      params: Record<string, string>,
-    ) =>
+    buildAuthorizationUrl: (_client: unknown, params: Record<string, string>) =>
       new URL(
         `https://identity.example/authorize?${new URLSearchParams(params).toString()}`,
       ),

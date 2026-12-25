@@ -262,7 +262,10 @@ async function oauth2Login(
 
 // Not openid.fetchUserInfo, which rejects a response without "sub". Plain
 // OAuth 2.0 providers often identify the user by "id" or "login" instead.
-async function fetchUserInfo(client: openid.Configuration, accessToken: string) {
+async function fetchUserInfo(
+  client: openid.Configuration,
+  accessToken: string,
+) {
   const response = await openid.fetchProtectedResource(
     client,
     accessToken,
@@ -272,7 +275,7 @@ async function fetchUserInfo(client: openid.Configuration, accessToken: string) 
   if (!response.ok) {
     throw new Error(`userinfo request failed with status ${response.status}`);
   }
-  return response.json();
+  return (await response.json()) as Record<string, string>;
 }
 
 // The first OpenID login creates the server owner, so on a server that has a

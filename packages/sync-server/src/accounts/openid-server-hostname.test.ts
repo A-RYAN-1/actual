@@ -9,17 +9,21 @@ const createdClients = vi.hoisted(() => [] as Array<{ redirect_uri: string }>);
 
 vi.mock('openid-client', async importOriginal => {
   const actual = await importOriginal<typeof OpenIdClient>();
-  class Client {
-    constructor(options: { redirect_uri: string }) {
-      createdClients.push(options);
-    }
-    authorizationUrl() {
-      return 'https://identity.example/authorize';
-    }
+  class Configuration {
+    timeout = 0;
   }
   return {
     ...actual,
-    Issuer: { discover: async () => ({ Client, metadata: {} }) },
+    Configuration,
+    discovery: async () => ({ serverMetadata: () => ({}) }),
+    allowInsecureRequests: vi.fn(),
+    buildAuthorizationUrl: (
+      _client: unknown,
+      params: { redirect_uri: string },
+    ) => {
+      createdClients.push(params);
+      return new URL('https://identity.example/authorize');
+    },
   };
 });
 
