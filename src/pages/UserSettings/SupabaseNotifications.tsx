@@ -1,0 +1,75 @@
+import { observer } from 'mobx-react';
+import { NotificationsPreferences, type NotificationsPreferencesFormData } from 'oa-shared';
+import { useEffect, useState } from 'react';
+import { useToast } from 'src/common/Toast/useToast';
+import { form, settingsToasts } from 'src/pages/UserSettings/labels';
+import { notificationsPreferencesService } from 'src/services/notificationsPreferencesService';
+import { useProfileStore } from 'src/stores/Profile/profile.store';
+import { SupabaseNotificationsForm } from './SupabaseNotificationsForm';
+
+export const SupabaseNotifications = observer(() => {
+  const [isLoading, setIsLoading] = useState(true);
+  const [initialValues, setInitialValues] = useState<NotificationsPreferencesFormData | null>(null);
+  const toast = useToast();
+
+  const { profile, isContactable } = useProfileStore();
+
+  const refreshPreferences = async () => {
+    const preferences = await notificationsPreferencesService.getPreferences();
+
+    if (preferences) {
+      const initialValues = NotificationsPreferences.toFormData(preferences);
+      setInitialValues(initialValues);
+    }
+
+    setIsLoading(false);
+  };
+
+  useEffect(() => {
+    refreshPreferences();
+  }, []);
+
+  const onSubmit = async (values: NotificationsPreferencesFormData) => {
+    const promise = notificationsPreferencesService.setPreferences(values);
+
+    toast.promise(promise, {
+      loading: settingsToasts.savingNotifications,
+      success: () => {
+        refreshPreferences();
+        return form.saveNotificationPreferences;
+      },
+      error: (error) => {
+        return `Error: ${error.message}`;
+      },
+    });
+  };
+
+  const onUnsubscribe = async () => {
+    const promise = notificationsPreferencesService.unsubscribe();
+
+    toast.promise(promise, {
+      loading: settingsToasts.unsubscribing,
+      success: () => {
+        refreshPreferences();
+        return form.saveNotificationPreferences;
+      },
+      error: (error) => {
+        return `Error: ${error.message}`;
+      },
+    });
+  };
+
+  if (!profile) {
+    return null;
+  }
+
+  return (
+    <SupabaseNotificationsForm
+      initialValues={initialValues}
+      isLoading={isLoading}
+      onSubmit={onSubmit}
+      onUnsubscribe={onUnsubscribe}
+      profileIsContactable={isContactable}
+    />
+  );
+});

@@ -1,0 +1,16 @@
+{
+  "imports": {
+    "react-email": "npm:react-email@6.6.3",
+    "oa-shared": "../../../shared/",
+    "react": "npm:react@19.3.0",
+    "react-dom": "npm:react-dom@19.3.0",
+    "resend": "npm:resend@6.6.0",
+    "standardwebhooks": "npm:standardwebhooks@1.0.0"
+  },
+  "nodeModulesDir": "auto",
+  "compilerOptions": {
+    "checkJs": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
+  }
+}

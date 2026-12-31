@@ -1,0 +1,47 @@
+export const commonStyles = {
+  input: {
+    borderRadius: 1,
+    '&:focus': {
+      borderColor: '#83ceeb',
+      outline: 'none',
+      boxShadow: 'none',
+    },
+    '&:disabled': {
+      color: 'lightgrey',
+      cursor: 'not-allowed',
+    },
+  },
+  colors: {
+    activeYellow: '#fee77b',
+    white: '#fff',
+    offWhite: '#ececec',
+    black: '#1b1b1b',
+    blue: '#83ceeb',
+    red: '#eb1b1f',
+    red2: '#f58d8e',
+    softblue: '#e2edf7',
+    softorange: '#f7b77b',
+    highlight: '#20b7eb',
+    highlightHover: '#97cdeb',
+    grey: '#61646b',
+    green: '#00c3a9',
+    error: 'red',
+    background: '#f4f6f7',
+    softgrey: '#c2c2c2',
+    lightgrey: '#ababac',
+    palegrey: '#f0f0f0',
+    darkGrey: '#686868',
+    subscribed: 'orange',
+    betaGreen: '#98cc98',
+    popoverBorder: 'rgba(0, 0, 0, 0.08)',
+  },
+  fontFamily: {
+    title: `"Varela Round", Arial, sans-serif`,
+    body: `'Inter', Arial, sans-serif`,
+    nav: `'Klima', 'Inter', Arial, sans-serif`,
+  },
+  space: [
+    0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110,
+    115, 120, 125, 130, 135, 140,
+  ],
+};

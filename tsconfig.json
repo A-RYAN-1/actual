@@ -1,0 +1,52 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "types": ["vite/client"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "strict": true,
+    "forceConsistentCasingInFileNames": true,
+    "module": "esnext",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "@emotion/react",
+    "strictPropertyInitialization": false,
+    "experimentalDecorators": true,
+    "typeRoots": [
+      "./node_modules/@types",
+      "./types",
+      "@testing-library/jest-dom",
+      "../src/themes/types",
+      "./node_modules"
+    ],
+    "declaration": false,
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "useUnknownInCatchVariables": false,
+    "paths": {
+      "oa-shared": ["./shared/index.ts"],
+      "oa-shared/*": ["./shared/*"],
+      "oa-components": ["./packages/components/src/index.ts"],
+      "oa-components/*": ["./packages/components/src/*"],
+      "oa-themes": ["./packages/themes/src/index.ts"],
+      "oa-themes/*": ["./packages/themes/src/*"],
+      "@/*": ["./src/*"],
+      "*": ["./*"]
+    }
+  },
+  "include": ["src/**/*", "types", "vite-env.d.ts", ".storybook/**/*", "seed.ts"],
+  "exclude": [
+    "node_modules",
+    "build",
+    "jest",
+    "src/setupTests.ts",
+    "packages/components",
+    "packages/themes"
+  ]
+}
