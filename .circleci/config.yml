@@ -1,0 +1,441 @@
+version: 2.1
+######################################################################################################
+# Pre-Requisites
+#
+# In order to use these scripts various env variables need to be set on CircleCI
+# See `packages/documentation/docs/Deployment/circle-ci.md` for more information
+#
+# For general config info see: https://circleci.com/docs/2.0/configuration-reference
+######################################################################################################
+
+######################################################################################################
+#  Orbs - preconfigured environments for running specific jobs
+######################################################################################################
+
+orbs: {}
+
+######################################################################################################
+#  Aliases - code snippets that can be included inline in any other markup
+######################################################################################################
+aliases:
+  # use a base image running node v18 with chrome/firefox browsers preinstalled
+  # This can be applied to any job via `docker: *docker` syntax
+  - &docker
+    - image: cimg/node:24.16.0-browsers
+
+  # Use base image with support for node version parameter and matrix
+  # This can be applied to any job via `<<: *docker_matrix` syntax
+  - docker_matrix: &docker_matrix
+      parameters:
+        node-version:
+          type: string
+          default: 24.16.0-browsers
+      docker:
+        - image: cimg/node:<< parameters.node-version >>
+
+    # These can also be created as commands, but slighly tidier to just use inline
+    # restore/install/save can all be done with a single circle-ci orb, but less flexible and breaks intellisense
+  - &install_bun
+    run:
+      name: Install Bun
+      command: curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0" && ln -sf bun "$HOME/.bun/bin/bunx" && echo 'export PATH="$HOME/.bun/bin:$PATH"' >> $BASH_ENV
+  - &restore_bun_cache
+    restore_cache:
+      name: Restore bun cache
+      keys:
+        - v1-bun-{{ checksum "bun.lock" }}
+        - v1-bun-
+  - &install_packages
+    run:
+      name: Install Packages
+      command: bun install --frozen-lockfile
+  - &save_bun_cache
+    save_cache:
+      paths:
+        - /home/circleci/.bun/install/cache
+      key: v1-bun-{{ checksum "bun.lock" }}
+
+  - &filter_only_default_branch
+    filters:
+      branches:
+        only:
+          - main
+
+######################################################################################################
+#  Commands - Reusable collections of steps
+######################################################################################################
+commands:
+  setup_repo:
+    description: checkout repo and install packages
+    # no parameters currently used, but could be specified here to use within steps
+    # parameters:
+    steps:
+      - checkout
+      - *install_bun
+      - *restore_bun_cache
+      - *install_packages
+      - *save_bun_cache
+
+######################################################################################################
+#  Jobs - Independently specified lists of tasks and environments for execution
+######################################################################################################
+jobs:
+  cancel_older_main_runs:
+    docker: *docker
+    resource_class: small
+    environment:
+      CURRENT_PIPELINE: << pipeline.number >>
+    steps:
+      - checkout
+      - run:
+          name: Cancel older runs on main
+          command: bash .circleci/cancel-older-main-runs.sh || echo "Could not check for older runs. Is CIRCLECI_CANCEL_TOKEN still valid?"
+  lint:
+    docker: *docker
+    resource_class: medium+
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - run:
+          command: bun run lint:ci
+      - run:
+          command: bun run lint:design
+  # Prepare node module caches so that future tasks run more quickly
+  # NOTE - not currently used as we only have one workflow
+  setup:
+    docker: *docker
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+
+  # Create a production build
+  # NOTE - not currently used in test workflow as different build_env required for each machine
+  test_unit:
+    docker: *docker
+    resource_class: medium+
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - run:
+          name: Build packages
+          command: bun run build:themes && bun run build:components
+      - run:
+          name: Run unit tests
+          command: circleci testsuite run "unit tests"
+
+  test_components:
+    docker: *docker
+    resource_class: medium+
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - run:
+          name: Build packages
+          command: bun run build:shared && bun run build:themes && bun run build:components
+      - run:
+          name: Run component tests
+          command: cd packages/components && circleci testsuite run "component tests"
+
+  build:
+    <<: *docker_matrix
+    environment:
+      GENERATE_SOURCEMAP: 'false'
+      SKIP_PREFLIGHT_CHECK: 'true'
+      NODE_OPTIONS: '--max-old-space-size=5632'
+      CYPRESS_INSTALL_BINARY: 0
+    # If experiencing out-of-memory issues can increase resource_class below and max space size above
+    # https://circleci.com/docs/2.0/configuration-reference/#resourceclass
+    resource_class: large
+    steps:
+      - setup_repo
+      # As environment variables can only be set from strings add additional dynamic variable mappings here
+      # https://discuss.circleci.com/t/using-environment-variables-in-config-yml-not-working/14237/13
+      - run:
+          name: Set branch environment
+          command: |
+            echo 'export VITE_SITE_VARIANT=test-ci' >> $BASH_ENV
+      - run:
+          name: Check environment variables
+          command: |
+            echo $VITE_SITE_VARIANT
+      - run:
+          command: bun run build
+      - persist_to_workspace:
+          root: .
+          paths:
+            - build
+  storybook:
+    docker: *docker
+    resource_class: medium
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - attach_workspace:
+          at: '.'
+      - run:
+          name: Build Platform UI Storybook
+          command: bun run storybook:ui:build
+  # Downloads GeoLite2 once per day for all deploys (GeoLite accounts are limited to 30 downloads/day)
+  geoip:
+    docker:
+      - image: cimg/base:stable
+    resource_class: small
+    steps:
+      - run:
+          name: Set cache date
+          command: date -u +%F > geo-date
+      - restore_cache:
+          keys:
+            - v1-geoip-{{ checksum "geo-date" }}
+            - v1-geoip-
+      - run:
+          name: Download GeoLite2-City
+          command: |
+            if cmp -s geo-date geo/date; then
+              echo "Using today's cached database"
+              exit 0
+            fi
+            mkdir -p geo-new
+            if curl -fsSL -u "$MAXMIND_ACCOUNT_ID:$MAXMIND_LICENSE_KEY" \
+              "https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz" \
+              -o geo.tar.gz &&
+              tar -xzf geo.tar.gz -C geo-new --strip-components=1 --wildcards '*.mmdb'; then
+              rm -rf geo && mv geo-new geo && cp geo-date geo/date
+            elif [ -f geo/GeoLite2-City.mmdb ]; then
+              echo "Download failed, using cached database from $(cat geo/date)"
+            else
+              echo "Download failed and no cached database available"
+              exit 1
+            fi
+      - save_cache:
+          key: v1-geoip-{{ checksum "geo-date" }}
+          paths:
+            - geo
+      - persist_to_workspace:
+          root: .
+          paths:
+            - geo
+  deploy:
+    docker:
+      - image: cimg/node:22.18.0
+    resource_class: medium+
+    parameters:
+      # optional environment variables to set during build process
+      DEPLOY_ALIAS:
+        type: string
+        default: 'default'
+      FLY_APP_NAME:
+        type: string
+        default: 'default'
+      FLY_TOML:
+        type: string
+        default: 'default'
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - attach_workspace:
+          at: '.'
+      - run:
+          name: Prune Docker resources
+          command: |
+            docker system prune -a
+      - run:
+          name: Install fly command
+          command: curl -L https://fly.io/install.sh | sh -s -- --non-interactive --setup-path
+      - run:
+          name: Add fly to PATH
+          command: echo "export PATH=\"/home/circleci/.fly/bin:$PATH\"" >> $BASH_ENV
+      - run:
+          name: Login fly
+          command: flyctl auth token $FLY_API_TOKEN --debug --verbose
+      - run:
+          name: Deploy to fly
+          command: |
+            flyctl deploy \
+              --app << parameters.FLY_APP_NAME >> \
+              --config << parameters.FLY_TOML >> \
+              --debug --verbose \
+              --build-secret NODE_ENV="production" \
+              --build-secret VITE_BRANCH="$VITE_BRANCH" \
+              --build-secret VITE_SENTRY_DSN="$VITE_SENTRY_DSN"
+      - run:
+          name: Set Server Secrets
+          command: flyctl -a << parameters.FLY_APP_NAME >> secrets set SUPABASE_API_URL=$SUPABASE_API_URL SUPABASE_KEY=$SUPABASE_KEY SUPABASE_SERVICE_ROLE_KEY=$SUPABASE_SERVICE_ROLE_KEY DISCORD_WEBHOOK_URL=$DISCORD_WEBHOOK_URL DISCORD_MEMBERSHIP_WEBHOOK_URL=$DISCORD_MEMBERSHIP_WEBHOOK_URL RESEND_API_KEY=$RESEND_API_KEY TENANT_ID=$TENANT_ID TOKEN_SECRET="$TOKEN_SECRET"
+  # deploy-supabase:
+  #   docker:
+  #     - image: cimg/node:20.7.0
+  #   steps:
+  #     - checkout
+  #     - attach_workspace:
+  #         at: '.'
+  #     - run: npx supabase@2.6.8 login --token $SUPABASE_ACCESS_TOKEN
+  #     - run: (yes || true) | npx supabase@2.6.8 db push --db-url $SUPABASE_DB_URL --debug --password $SUPABASE_DB_PASSWORD
+  # - run: npx supabase@2.6.8 functions deploy --no-verify-jwt
+  # Run cypress e2e tests on chrome
+  test_e2e:
+    docker: *docker
+    resource_class: medium+
+    parallelism: 6
+    parameters:
+      CI_BROWSER:
+        type: string
+    steps:
+      - checkout
+      - run:
+          name: Skip e2e when a PR only changes docs
+          command: |
+            if bash .circleci/is-docs-only.sh; then
+              circleci-agent step halt
+            fi
+      - setup_repo
+      # retrieve build folder
+      - attach_workspace:
+          at: '.'
+      # split specs across containers by timing and allow "rerun failed tests only"
+      - run:
+          working_directory: packages/cypress
+          command: |
+            export CI_NODE=$((CIRCLE_NODE_INDEX + 1))
+            circleci tests glob "src/integration/**/*.spec.ts" \
+              | circleci tests run --command="xargs bun run start ci prod --spec" --verbose --split-by=timings
+          environment:
+            VITE_SITE_VARIANT: test-ci
+            CI_BROWSER: << parameters.CI_BROWSER >>
+            CI_GROUP: ci-<< parameters.CI_BROWSER >>
+      - store_test_results:
+          path: ./packages/cypress/test_results/
+      # raw junit xml as artifact, to debug timing splits and "rerun failed tests only"
+      - store_artifacts:
+          path: ./packages/cypress/test_results/
+      # failure screenshots taken by cypress
+      - store_artifacts:
+          path: ./packages/cypress/src/screenshots/
+
+  release:
+    docker: *docker
+    resource_class: medium+
+    environment:
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - setup_repo
+      - attach_workspace:
+          at: '.'
+      - run:
+          command: npx semantic-release@22
+
+######################################################################################################
+#  Workflows - Collections of jobs to define overall processes
+######################################################################################################
+workflows:
+  version: 2
+  main_workflow:
+    # by default jobs will run concurrently, so specify requires if want to run sequentially
+    jobs:
+      - cancel_older_main_runs:
+          name: Cancel older main runs
+          context:
+            - cancel-main-runs
+          <<: *filter_only_default_branch
+      - lint:
+          name: Lint code
+      #---------------------- Test ----------------------
+      # Note - when calling test we also let the test script handle building as it injects random variables for seeding the DB
+      - build:
+          requires:
+            - 'Lint code'
+          name: Build Application
+      - test_unit:
+          name: 'Unit tests'
+          requires:
+            - 'Lint code'
+      - test_components:
+          name: 'Component tests'
+          requires:
+            - 'Lint code'
+      - storybook:
+          name: Build Storybook
+          requires:
+            - 'Lint code'
+      - test_e2e:
+          name: e2e-<< matrix.CI_BROWSER >>
+          requires:
+            - 'Build Application'
+          context:
+            - e2e-tests
+          matrix:
+            parameters:
+              CI_BROWSER: ['electron']
+      #---------------------- Approval ----------------------
+      - approve:
+          type: approval
+          name: 'Approve Production deployment'
+          requires:
+            - test_e2e
+            - 'Unit tests'
+            - 'Component tests'
+            - 'Build Storybook'
+          <<: *filter_only_default_branch
+      #---------------------- Deploy ----------------------
+      # - deploy-supabase:
+      #     name: 'Deploy to Supabase'
+      #     requires:
+      #       - 'Approve Production deployment'
+      #     <<: *filter_only_default_branch
+      #     context:
+      #       - supabase-deploy
+      - geoip:
+          name: 'Download GeoIP database'
+          requires:
+            - 'Approve Production deployment'
+          <<: *filter_only_default_branch
+          context:
+            - fly-deploy
+      - deploy:
+          name: 'Deploy: community.fixing.fashion'
+          requires:
+            - 'Download GeoIP database'
+          <<: *filter_only_default_branch
+          DEPLOY_ALIAS: fixing-fashion-prod
+          FLY_APP_NAME: community-platform-ff
+          FLY_TOML: fly-ff.toml
+          context:
+            - fixing-fashion-prod
+            - fly-deploy
+            - supabase-deploy
+      - deploy:
+          name: 'Deploy: community.preciousplastic.com'
+          requires:
+            - 'Download GeoIP database'
+          <<: *filter_only_default_branch
+          DEPLOY_ALIAS: 'production'
+          FLY_APP_NAME: community-platform-pp
+          FLY_TOML: fly-pp.toml
+          context:
+            - community-platform-production
+            - fly-deploy
+            - supabase-deploy
+      - deploy:
+          name: 'Deploy: community.projectkamp.com'
+          requires:
+            - 'Download GeoIP database'
+          <<: *filter_only_default_branch
+          DEPLOY_ALIAS: project-kamp-production
+          FLY_APP_NAME: community-platform-pk
+          FLY_TOML: fly-pk.toml
+          context:
+            - project-kamp-production
+            - fly-deploy
+            - supabase-deploy
+      - release:
+          name: Release new version to GitHub
+          context:
+            - release-context
+          requires:
+            - 'Deploy: community.preciousplastic.com'
+          <<: *filter_only_default_branch
