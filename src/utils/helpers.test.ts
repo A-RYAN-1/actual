@@ -1,0 +1,105 @@
+import { UserRole } from 'oa-shared';
+import { FactoryUser } from 'src/test/factories/User';
+import { describe, expect, it } from 'vitest';
+
+import {
+  capitalizeFirstLetter,
+  escapeFilterValue,
+  formatLowerNoSpecial,
+  hasAdminRights,
+  isContactable,
+  isUserContactable,
+  numberWithCommas,
+  shortFormatNumber,
+  stripSpecialCharacters,
+} from './helpers';
+
+describe('src/utils/helpers', () => {
+  it('stripSpecialCharacters should remove special characters and replace spaces with dashes', () => {
+    expect(stripSpecialCharacters('He%llo w@o$rl^d!')).toBe('Hello-world');
+  });
+
+  it('escapeFilterValue should escape quotes and backslashes', () => {
+    expect(escapeFilterValue('a,"b"\\c')).toBe('a,\\"b\\"\\\\c');
+  });
+
+  it('formatLowerNoSpecial should return lowercase without special characters', () => {
+    expect(formatLowerNoSpecial('He%llo w@o$rl^d!')).toBe('hello-world');
+  });
+
+  it('capitalizeFirstLetter should return string with first letter capitalized', () => {
+    expect(capitalizeFirstLetter('hello world')).toBe('Hello world');
+  });
+
+  describe('hasAdminRights', () => {
+    it('should return false when user is not provided', () => {
+      expect(hasAdminRights()).toBe(false);
+    });
+
+    it('should return false when user does not have any roles', () => {
+      const user = FactoryUser({ roles: [] });
+      expect(hasAdminRights(user)).toBe(false);
+    });
+
+    it('should return false when user does not have admin or super-admin roles', () => {
+      const user = FactoryUser({ roles: [UserRole.BETA_TESTER] });
+      expect(hasAdminRights(user)).toBe(false);
+    });
+
+    it('should return true when user has admin role', () => {
+      const user = FactoryUser({ roles: [UserRole.ADMIN] });
+      expect(hasAdminRights(user)).toBe(true);
+    });
+  });
+
+  describe('isUserContactable', () => {
+    it('should default to true when field empty on user', () => {
+      const user = FactoryUser({ isContactable: undefined });
+      expect(isUserContactable(user)).toBe(true);
+    });
+
+    it('should return true when a user is contactable', () => {
+      const user = FactoryUser({ isContactable: true });
+      expect(isUserContactable(user)).toBe(true);
+    });
+
+    it("should return false when a user isn't contactable", () => {
+      const user = FactoryUser({ isContactable: false });
+      expect(isUserContactable(user)).toBe(false);
+    });
+  });
+
+  describe('isContactable', () => {
+    it('should default to true when field undefined', () => {
+      expect(isContactable(null)).toBe(true);
+    });
+
+    it('should return true when given true', () => {
+      const user = FactoryUser({ isContactable: true });
+      expect(isContactable(user.isContactable as boolean)).toBe(true);
+    });
+
+    it('should return false when given false', () => {
+      expect(isContactable(false)).toBe(false);
+    });
+  });
+
+  describe('numberWithCommas', () => {
+    it('adds a comma between every three digits', () => {
+      const expectation = '1,000';
+      expect(numberWithCommas(1000)).toEqual(expectation);
+    });
+  });
+
+  describe('shortFormatNumber', () => {
+    it('returns small numbers unchanged', () => {
+      expect(shortFormatNumber(345)).toEqual('345');
+    });
+
+    it('shortens thousands and millions', () => {
+      expect(shortFormatNumber(1000)).toEqual('1K');
+      expect(shortFormatNumber(1500)).toEqual('1.5K');
+      expect(shortFormatNumber(2099999)).toEqual('2.1M');
+    });
+  });
+});

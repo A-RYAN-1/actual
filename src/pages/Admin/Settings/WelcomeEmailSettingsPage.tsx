@@ -1,0 +1,116 @@
+import type { JSONContent } from '@tiptap/core';
+import { type FormEvent, useState } from 'react';
+import { useToast } from 'src/common/Toast/useToast';
+import { FieldRichText } from 'src/pages/News/FormFields/FieldRichText/FieldRichText';
+import { adminSettingsService } from 'src/services/adminSettingsService';
+import { imagePickerService } from 'src/services/imagePickerService';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { AdminPageHeader } from '../AdminPageHeader';
+import { useSaveSettings } from './useSaveSettings';
+
+interface IProps {
+  welcomeEmailFromName: string | null;
+  welcomeEmailSubject: string | null;
+  welcomeEmailContent: JSONContent | null;
+  defaultFromName: string;
+}
+
+const uploadImage = (file: File) => imagePickerService.upload('settings/memberships', file);
+
+export function WelcomeEmailSettingsPage(props: IProps) {
+  const [form, setForm] = useState({
+    welcomeEmailFromName: props.welcomeEmailFromName ?? '',
+    welcomeEmailSubject: props.welcomeEmailSubject ?? '',
+    welcomeEmailContent: props.welcomeEmailContent,
+  });
+  const [sendingTest, setSendingTest] = useState(false);
+  const { save, submitting } = useSaveSettings();
+  const toast = useToast();
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    save(form);
+  };
+
+  const sendTest = () => {
+    setSendingTest(true);
+
+    const promise = adminSettingsService
+      .sendWelcomeEmailPreview({
+        fromName: form.welcomeEmailFromName,
+        subject: form.welcomeEmailSubject,
+        content: form.welcomeEmailContent,
+      })
+      .finally(() => setSendingTest(false));
+
+    toast.promise(promise, {
+      loading: 'Sending test email...',
+      success: 'Test email sent to your address',
+      error: (error) => error.message || 'Something went wrong',
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <AdminPageHeader
+        title="Welcome email"
+        description='Sent to new members once their first membership payment goes through. Leave the body empty to stop sending it. Use {name} for their name. "Send test email to me" sends it only to you.'
+      />
+
+      <form onSubmit={handleSubmit} className="flex max-w-3xl flex-col gap-4">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="settings-welcome-email-from-name">From name</Label>
+          <Input
+            id="settings-welcome-email-from-name"
+            value={form.welcomeEmailFromName}
+            placeholder={props.defaultFromName}
+            onChange={(event) =>
+              setForm((f) => ({ ...f, welcomeEmailFromName: event.target.value }))
+            }
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="settings-welcome-email-subject">Subject</Label>
+          <Input
+            id="settings-welcome-email-subject"
+            value={form.welcomeEmailSubject}
+            placeholder="Welcome, {name}!"
+            onChange={(event) =>
+              setForm((f) => ({ ...f, welcomeEmailSubject: event.target.value }))
+            }
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <Label id="settings-welcome-email-body-label">Body</Label>
+          <FieldRichText
+            aria-labelledby="settings-welcome-email-body-label"
+            input={{
+              name: 'welcomeEmailContent',
+              value: form.welcomeEmailContent,
+              onChange: (content: JSONContent) =>
+                setForm((f) => ({ ...f, welcomeEmailContent: content })),
+              onBlur: () => {},
+              onFocus: () => {},
+            }}
+            meta={{}}
+            imageUploadHandler={uploadImage}
+            placeholder="Thanks for joining..."
+          />
+        </div>
+
+        <div className="flex gap-2">
+          <Button type="submit" disabled={submitting}>
+            Save
+          </Button>
+          <Button type="button" variant="outline" disabled={sendingTest} onClick={sendTest}>
+            Send test email to me
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

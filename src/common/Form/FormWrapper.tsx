@@ -1,0 +1,138 @@
+import { Button } from 'oa-components';
+import { useFormState } from 'react-final-form';
+import IconHeaderHowto from 'src/assets/images/header-section/howto-header-icon.svg';
+import { Box, Card, Flex } from 'theme-ui';
+import { Spinner } from '@/components/ui/spinner';
+import { ErrorsContainer } from './ErrorsContainer';
+import type { IErrorsListSet } from './types';
+import { UnsavedChangesDialog } from './UnsavedChangesDialog';
+
+interface IProps {
+  buttonLabel: string;
+  children: React.ReactNode;
+  errorsClientSide?: IErrorsListSet[];
+  guidelines?: React.ReactNode;
+  handleSubmit: () => void;
+  handleSubmitDraft?: (e: React.MouseEvent) => void;
+  heading: string;
+  hasValidationErrors: boolean;
+  belowBody?: React.ReactNode;
+  sidebar?: React.ReactNode;
+  submitFailed: boolean;
+  submitting: boolean;
+  hideSubmittingMessage?: boolean;
+  unsavedChangesDialog?: React.ReactNode;
+}
+
+export const FormWrapper = (props: IProps) => {
+  const {
+    belowBody,
+    buttonLabel,
+    children,
+    errorsClientSide,
+    guidelines,
+    handleSubmit,
+    handleSubmitDraft,
+    heading,
+    hasValidationErrors,
+    sidebar,
+    submitFailed,
+    submitting,
+    hideSubmittingMessage,
+    unsavedChangesDialog,
+  } = props;
+
+  const { dirty } = useFormState({ subscription: { dirty: true } });
+  const hasClientSideErrors = hasValidationErrors && submitFailed;
+
+  return (
+    <Flex
+      sx={{
+        flexWrap: 'wrap',
+        backgroundColor: 'inherit',
+        marginTop: 4,
+        gap: '1rem',
+      }}
+    >
+      <Flex
+        sx={{
+          backgroundColor: 'inherit',
+          width: ['100%', '100%', `${(2 / 3) * 100}%`],
+        }}
+      >
+        {unsavedChangesDialog ?? <UnsavedChangesDialog hasChanges={dirty} />}
+        <Flex
+          as="form"
+          sx={{ width: '100%', flexDirection: 'column', gap: '1rem' }}
+          onSubmit={handleSubmit}
+        >
+          <Card sx={{ backgroundColor: 'softblue' }}>
+            <div className="flex items-center gap-3 px-3 py-2">
+              <h1 className="font-heading text-3xl font-normal leading-tight">{heading}</h1>
+              <img className="size-4 shrink-0 object-contain" src={IconHeaderHowto} alt="" />
+            </div>
+          </Card>
+          {guidelines && <Box sx={{ display: ['block', 'block', 'none'] }}>{guidelines}</Box>}
+          <Card
+            sx={{
+              padding: 4,
+              overflow: 'visible',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+            }}
+          >
+            {children}
+          </Card>
+          {belowBody}
+        </Flex>
+      </Flex>
+      <Flex
+        sx={{
+          flexDirection: 'column',
+          backgroundColor: 'inherit',
+          maxWidth: ['inherit', 'inherit', '400px'],
+          width: ['100%', '100%', '30%'],
+          alignItems: 'space-between',
+          gap: 3,
+        }}
+      >
+        {guidelines && <Box sx={{ display: ['none', 'none', 'block'] }}>{guidelines}</Box>}
+        <Button
+          large
+          data-cy="submit"
+          variant="primary"
+          type="submit"
+          disabled={submitting}
+          onClick={handleSubmit}
+          sx={{
+            width: '100%',
+            display: 'block',
+          }}
+        >
+          {buttonLabel}
+        </Button>
+
+        {handleSubmitDraft && (
+          <Button
+            data-cy="draft"
+            onClick={handleSubmitDraft}
+            variant="secondary"
+            type="submit"
+            disabled={submitting}
+            sx={{
+              width: '100%',
+              display: 'block',
+            }}
+          >
+            Save draft
+          </Button>
+        )}
+
+        {submitting && !hideSubmittingMessage && <Spinner label="Saving… Keep this page open." />}
+        {sidebar && sidebar}
+        {hasClientSideErrors && <ErrorsContainer clientErrors={errorsClientSide} />}
+      </Flex>
+    </Flex>
+  );
+};
