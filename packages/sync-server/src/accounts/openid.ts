@@ -102,7 +102,9 @@ const ID_TOKEN_SIGNING_ALGS = [
 // openid-client expects RS256 unless the client says otherwise, so a provider
 // that signs ID tokens with another algorithm (ES256, EdDSA, ...) is rejected.
 // Keep RS256 whenever the provider offers it, so existing setups do not change,
-// and otherwise use the first advertised algorithm that can be verified.
+// and otherwise use the first advertised algorithm that can be verified. ML-DSA
+// is used only when nothing else is offered: providers that list it first may
+// still sign with a classical algorithm.
 export function pickIdTokenSignedResponseAlg(
   issuer: openid.ServerMetadata,
 ): string {
@@ -114,7 +116,7 @@ export function pickIdTokenSignedResponseAlg(
   if (signed.length === 0 || signed.includes('RS256')) {
     return 'RS256';
   }
-  return signed[0];
+  return signed.find(alg => !alg.startsWith('ML-DSA')) ?? signed[0];
 }
 
 // Fetching the document itself, instead of handing the library an issuer to
